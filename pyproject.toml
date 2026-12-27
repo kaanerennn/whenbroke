@@ -1,0 +1,21 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "whenbroke"
+version = "0.1.0"
+description = "Your test broke. See which commit did it, and the first value that went wrong."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "MIT"
+dependencies = ["pytest>=8"]
+
+[project.scripts]
+whenbroke = "whenbroke.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/whenbroke"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

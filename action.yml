@@ -1,0 +1,192 @@
+name: whenbroke
+description: For failing pytest tests, find the commit that broke them and the first value that went wrong.
+branding:
+  icon: git-commit
+  color: orange
+
+# Run this after a failed pytest step, with `if: failure()`.
+#
+# Checkout: `fetch-depth: 0` is required, the search needs the history. In pull
+# requests also check out the head commit (`ref: github.event.pull_request.head.sha`).
+# The default is a temporary merge commit, and that commit would get the blame.
+#
+# Permissions: `contents: read` is enough. Only `comment: true` also needs
+# `pull-requests: write`.
+#
+# Pull requests from forks get a read-only token, so no comment can be posted
+# there; the job summary and the artifact still work. Do not switch to
+# `pull_request_target` to get around this: it would run the fork's code with a
+# token that can write to your repository.
+#
+# Privacy: reports contain values from the test run. Likely secrets are masked,
+# but masking is a guess. Everyone who can see the workflow run can see the job
+# summary and the artifact, on a public repository that is everyone. Turn them
+# off with `summary: false` and `upload: false` if that is a problem. Comments
+# are off unless you ask for them.
+#
+# The comment step gets the token and uses the same Python environment as your
+# tests. Code that ran earlier in the job could have changed that environment,
+# so with `comment: true` only give the token `pull-requests: write`.
+
+inputs:
+  nodeids:
+    description: Failing tests, one per line. When empty they are read from pytest's cache of last failures.
+    default: ""
+  max-tests:
+    description: Analyse at most this many tests. Each one takes several test runs.
+    default: "3"
+  good:
+    description: A revision where the tests passed. When empty it is searched for.
+    default: ""
+  timeout:
+    description: Seconds allowed per test run.
+    default: "300"
+  working-directory:
+    description: Directory pytest was run in.
+    default: "."
+  cache-dir:
+    description: The pytest cache directory, relative to working-directory.
+    default: ".pytest_cache"
+  python:
+    description: The Python that has the project and pytest installed, for example .venv/bin/python.
+    default: python
+  install:
+    description: Install whenbroke with pip into that Python. Set to false if it is already installed.
+    default: "true"
+  summary:
+    description: Write the results to the job summary.
+    default: "true"
+  upload:
+    description: Upload the HTML reports as an artifact.
+    default: "true"
+  artifact-name:
+    description: Name of the artifact. Must be unique per job, so add the matrix values in a matrix.
+    default: whenbroke
+  comment:
+    description: Post the result, including recorded values, as a pull request comment. Needs pull-requests write.
+    default: "false"
+  github-token:
+    description: Token for the comment. Not used unless comment is true.
+    default: ${{ github.token }}
+
+outputs:
+  count:
+    description: Number of reports that were written.
+    value: ${{ steps.analyse.outputs.count }}
+  directory:
+    description: Directory with the HTML and Markdown reports.
+    value: ${{ steps.analyse.outputs.directory }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install whenbroke
+      if: inputs.install == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        WB_PYTHON: ${{ inputs.python }}
+      run: '"$WB_PYTHON" -m pip install --quiet --disable-pip-version-check "$GITHUB_ACTION_PATH"'
+
+    # Inputs reach the script as environment variables only. This step runs the
+    # project's code, so it is not given the token.
+    - name: Find what broke
+      id: analyse
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PYTHONUTF8: "1"
+        WB_PYTHON: ${{ inputs.python }}
+        WB_NODEIDS: ${{ inputs.nodeids }}
+        WB_MAX_TESTS: ${{ inputs.max-tests }}
+        WB_GOOD: ${{ inputs.good }}
+        WB_TIMEOUT: ${{ inputs.timeout }}
+        WB_CACHE_DIR: ${{ inputs.cache-dir }}
+        WB_SUMMARY: ${{ inputs.summary }}
+      run: |
+        "$WB_PYTHON" - <<'PY'
+        import json, os, re, subprocess, sys, tempfile, uuid
+        from pathlib import Path
+
+        env = os.environ
+        try:
+            limit = int(env["WB_MAX_TESTS"])
+            float(env["WB_TIMEOUT"])
+        except ValueError:
+            sys.exit("whenbroke: max-tests and timeout must be numbers")
+        names = [line.strip() for line in env["WB_NODEIDS"].splitlines()]
+        if not any(names):
+            cache = Path(env["WB_CACHE_DIR"], "v", "cache", "lastfailed")
+            try:
+                names = list(json.loads(cache.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                print(f"No failing tests given and {cache} cannot be read.")
+        # A collection error is stored as a bare file name; there is no test to follow.
+        names = [n for n in dict.fromkeys(names) if "::" in n and not n.startswith("-")]
+        chosen = names[:max(0, limit)]
+        print(f"Failing tests: {len(names)}. Analysing: {len(chosen)}.", flush=True)
+
+        out = Path(tempfile.mkdtemp(prefix="whenbroke-", dir=env.get("RUNNER_TEMP") or None))
+        for number, name in enumerate(chosen, 1):
+            slug = re.sub(r"[^A-Za-z0-9]+", "-", name.split("::", 1)[1]).strip("-")[:60]
+            base = out / f"{number}-{slug or 'test'}"
+            command = [sys.executable, "-m", "whenbroke.cli", f"--timeout={env['WB_TIMEOUT']}",
+                       f"--html={base}.html", f"--md={base}.md"]
+            if env["WB_GOOD"].strip():
+                command.append(f"--good={env['WB_GOOD'].strip()}")
+            # Test output must not be read as workflow commands.
+            pause = uuid.uuid4().hex
+            print(f"::stop-commands::{pause}", flush=True)
+            code = subprocess.run([*command, name], stdin=subprocess.DEVNULL).returncode
+            print(f"\n::{pause}::", flush=True)
+            if code not in (0, 1):
+                print(f"::warning::whenbroke could not analyse failing test {number}; see the log.", flush=True)
+
+        reports = sorted(out.glob("*.md"), key=lambda p: int(p.name.split("-")[0]))
+        if env["WB_SUMMARY"] == "true" and env.get("GITHUB_STEP_SUMMARY"):
+            with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                if reports:
+                    summary.write("## whenbroke\n\n")
+                for report in reports:
+                    summary.write(report.read_text(encoding="utf-8") + "\n")
+                if len(names) > len(chosen):
+                    summary.write(f"{len(names) - len(chosen)} more failing test(s) were not analysed (max-tests).\n")
+        with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            output.write(f"count={len(reports)}\ndirectory={out}\n")
+        PY
+
+    - name: Upload the reports
+      if: inputs.upload == 'true' && steps.analyse.outputs.count != '0'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ steps.analyse.outputs.directory }}/*.html
+        if-no-files-found: ignore
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && steps.analyse.outputs.count != '0'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PYTHONUTF8: "1"
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        WB_PYTHON: ${{ inputs.python }}
+        WB_DIRECTORY: ${{ steps.analyse.outputs.directory }}
+        WB_PR: ${{ github.event.pull_request.number }}
+      run: |
+        if [ -z "$WB_PR" ]; then
+          echo "This run does not belong to a pull request, so there is nothing to comment on."
+          exit 0
+        fi
+        # This step has a token that can write. Leave the project directory and
+        # use -P, so that its files cannot stand in for standard modules.
+        case "$WB_PYTHON" in
+          /*|[A-Za-z]:*) ;;
+          */*) WB_PYTHON="$PWD/$WB_PYTHON" ;;
+        esac
+        unset PYTHONPATH PYTHONSTARTUP
+        cd "$RUNNER_TEMP"
+        for file in "$WB_DIRECTORY"/*.md; do
+          "$WB_PYTHON" -P -m whenbroke.comment --md "$file" --repo "$GITHUB_REPOSITORY" --pr "$WB_PR" \
+            || echo "::warning::The whenbroke comment could not be posted; see the log."
+        done

@@ -1,0 +1,37 @@
+# Like whenbroke.yml, and also comments on the pull request.
+#
+# The comment shows values from the test run. Only use this when everyone who
+# can read the pull request may see them.
+#
+# Pull requests from forks have a read-only token, so they get no comment; the
+# job summary and the artifact still work. Do not use pull_request_target
+# instead: it would run the fork's code with a token that can write.
+name: tests
+
+on: pull_request
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e . pytest
+      - run: python -m pytest
+
+      - name: Explain the failure
+        if: failure()
+        uses: kaanerennn/whenbroke@main
+        with:
+          comment: ${{ github.event.pull_request.head.repo.full_name == github.repository }}

@@ -1,0 +1,47 @@
+# Runs the real action on a small repository with a known bug.
+name: Action
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  explain:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install pytest
+      - name: Create a repository with a broken test
+        run: python tests/action_demo.py create demo
+      - name: The test fails
+        working-directory: demo/off_by_one
+        run: if python -m pytest; then exit 1; fi
+      - uses: ./
+        id: whenbroke
+        with:
+          working-directory: demo/off_by_one
+          artifact-name: whenbroke-${{ matrix.os }}
+      - name: The report names the right commit
+        env:
+          COUNT: ${{ steps.whenbroke.outputs.count }}
+          DIRECTORY: ${{ steps.whenbroke.outputs.directory }}
+        run: |
+          test "$COUNT" = 1
+          python tests/action_demo.py check demo "$DIRECTORY"

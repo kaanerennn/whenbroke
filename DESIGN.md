@@ -10,6 +10,7 @@ Markdown pull request comment.
   is uncertain (flaky, truncated, skipped commits), say so in the output.
 - Runtime dependencies: pytest and the standard library only. Python 3.12+.
 - Must work on Windows, Linux and macOS. Always pass encoding="utf-8".
+- A merge that broke the test is searched too, along the branch it brought in.
 - Never touch the user's checkout. Work happens in temporary git worktrees.
 - Traces contain program values. Nothing is uploaded; likely secrets are masked.
 - Recorded text is untrusted: escape it in HTML and Markdown.

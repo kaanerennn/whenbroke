@@ -38,11 +38,12 @@ def expected(built) -> dict[int, list[str]]:
         return {i: [FAIL] for i in (main if FULL else (main[0], main[-1]))}
 
     want = {}
-    for index in main:
+    # The culprit can be on a merged branch, off the main history.
+    for index in dict.fromkeys([*main, built.culprit, built.good]):
         commit = case.commits[index]
         if commit.broken:
             code = NOT_IMPORTABLE
-        elif index >= built.culprit or commit.before_feature:
+        elif built.has_bug(index) or commit.before_feature:
             code = FAIL
         else:
             code = PASS
@@ -51,8 +52,6 @@ def expected(built) -> dict[int, list[str]]:
             want[index] = [code]
     if case.name == "merge_of_two_good_branches":
         want[built.parents[built.culprit][1]] = [PASS]
-    if case.name == "bug_on_merged_branch":
-        want[built.parents[built.culprit][1]] = [FAIL]
     return want
 
 

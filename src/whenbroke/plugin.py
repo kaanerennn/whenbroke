@@ -209,6 +209,8 @@ class _Session:
         if report.when != "teardown":
             trace.duration += call.duration
         error = call.excinfo.value if call.excinfo else None
+        if trace.outcome == "failed" and report.when == "call":
+            return  # a failed subtest decides, whatever the other parts report
         if report.failed:
             if report.when == "call":
                 self.fail("failed", error)

@@ -79,8 +79,15 @@ class Repo:
         out = self.git("diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", old, new, "--")
         return [name for name in out.split("\0") if name]
 
-    def is_merge(self, sha: str) -> bool:
-        return len(self.git("rev-list", "--parents", "-n", "1", sha).split()) > 2
+    def parents(self, sha: str) -> list[str]:
+        return self.git("rev-list", "--parents", "-n", "1", sha).split()[1:]
+
+    def branch(self, tip: str, main: str) -> list[str]:
+        """First-parent history of a merged branch, newest first, ending with
+        the commit it started from. Empty if there is no such commit."""
+        own = self.git("rev-list", "--first-parent", tip, f"^{main}").split()
+        start = self.parents(own[-1]) if own else []
+        return own + start[:1] if start else []
 
     def merge_base(self, a: str, b: str, among: list[str]) -> str | None:
         """Newest commit in `among` that both contain."""

@@ -122,6 +122,39 @@ def test_an_older_different_failure_is_not_the_culprit(tmp_path):
     assert (report.status, report.bad.subject) == ("found", "commit 5")
 
 
+def test_passing_period_long_before_the_steps(tmp_path):
+    """Only commits 5 to 9 of 60 pass; before them the function does not exist."""
+    start = [{"other.py": "", "test_app.py": TEST}] + [{"app.py": f"# {i}\n"} for i in range(4)]
+    good = [{"app.py": GOOD + f"# {i}\n"} for i in range(5)]
+    late = [{"app.py": BUG + f"# {i}\n"} for i in range(50)]
+    report = run(history(tmp_path / "repo", *start, *good, *late))
+    assert (report.status, report.bad.subject) == ("found", "commit 10")
+
+
+def test_says_when_the_code_never_worked(tmp_path):
+    repo = history(tmp_path / "repo", {"other.py": "", "test_app.py": TEST}, NOTE[0], NOTE[1],
+                   {"app.py": BUG}, NOTE[2], NOTE[3])
+    report = run(repo)
+    assert report.status == "no_good_commit"
+    assert any("(commit 3)" in note and "may never have passed" in note for note in report.notes)
+
+
+@pytest.mark.parametrize("nodeid, test", [
+    ("test_app.py::T::test_f", "import unittest\nfrom app import f\n\nclass T(unittest.TestCase):\n"
+     "    def test_f(self):\n        for x in (0, 2, 0):\n            with self.subTest(x=x):\n"
+     "                self.assertEqual(f(x), 2 * x)\n"),
+    ("test_app.py::test_f", "from app import f\n\ndef test_f(subtests):\n    for x in (0, 2, 0):\n"
+     "        with subtests.test(x=x):\n            assert f(x) == 2 * x\n"),
+])
+def test_failed_subtest_is_a_failure(tmp_path, nodeid, test):
+    if "subtests" in test and pytest.version_tuple < (9, 0):
+        pytest.skip("the subtests fixture came with pytest 9")
+    repo = history(tmp_path / "repo", {"app.py": GOOD, "test_app.py": test}, {"app.py": BUG}, NOTE[0])
+    report = run(repo, nodeid)
+    assert (report.status, report.bad.subject) == ("found", "commit 1")
+    assert report.bad_trace.failure.type == "AssertionError"
+
+
 def test_the_same_assertion_broken_twice(tmp_path):
     repo = history(tmp_path / "repo", {"app.py": GOOD, "test_app.py": TEST},
                    {"app.py": GOOD.replace("2", "5")}, NOTE[0], NOTE[1],
@@ -228,8 +261,9 @@ def test_good_commit_on_a_merged_branch(tmp_path):
     git(repo, "commit", "-q", "--allow-empty", "-m", "main")
     git(repo, "merge", "-q", "--no-ff", "-m", "Merge topic", "topic")
     report = run(repo, good="topic~1")
-    assert (report.status, report.bad.subject) == ("found", "Merge topic")
-    assert any("is a merge" in note for note in report.notes)
+    assert (report.status, report.bad.subject) == ("found", "on topic")
+    assert report.bad_trace.sources["app.py"] == BUG
+    assert any("(Merge topic)" in note for note in report.notes)
 
 
 def test_ambiguous_parameters_are_explained(tmp_path):

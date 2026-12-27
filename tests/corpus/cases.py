@@ -1011,16 +1011,16 @@ add(
 
 add(
     "bug_on_merged_branch", "tests/test_phonebook.py::test_find",
-    # On the main line of history, the merge is what broke the test.
+    # The merge broke the main line; the commit to name is inside it.
     start(LOOKUP),
     chore("Add phone notes"),
     Commit("Prepare a new directory", {"directory.py": "ENTRIES = []\n"}, branch="numbers"),
     Commit("Correct a number", edits=(("phonebook.py", "return NUMBERS.get(key)", '''\
 number = NUMBERS.get(key)
-    return number + 1'''),), branch="numbers"),
+    return number + 1'''),), branch="numbers", bug=True),
     chore("Add area codes"),
     chore("Add directory notes", branch="numbers"),
-    Commit("Merge branch numbers", merge="numbers", bug=True),
+    Commit("Merge branch numbers", merge="numbers"),
     chore("Add emergency numbers"),
     cause=Line("phonebook.py", "return number + 1"),
 )

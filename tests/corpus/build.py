@@ -83,6 +83,10 @@ class Built:
             index = self.parents[index][0]
         return index
 
+    def has_bug(self, index: int) -> bool:
+        """Is the culprit this commit or one of its ancestors?"""
+        return index == self.culprit or any(map(self.has_bug, self.parents[index]))
+
     def first_parents(self) -> list[int]:
         """Main history, newest first."""
         index, result = len(self.shas) - 1, []

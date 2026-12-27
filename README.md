@@ -61,6 +61,7 @@ rather than GitHub's temporary merge commit.
 1. Runs the test twice to confirm that it fails the same way each time.
 2. Steps back 1, 2, 4, 8... commits to one where it passes, then bisects. Only
    the *same* failure counts. Commits that break in another way are set aside.
+   If a merge is to blame, it continues on the merged branch.
 3. Records the test on both sides with `sys.monitoring`: calls, lines, returns,
    exceptions and changed local variables. The good side is recorded twice, to
    learn which values are random.
@@ -72,8 +73,29 @@ If the results are not consistent, it says the test is flaky and blames nobody.
 
 ## How accurate is it?
 
-Measured on two sets of small, made-up projects with a known answer. They do not
-predict the result on your code.
+**On a real project.** We ran today's tests of
+[more-itertools](https://github.com/more-itertools/more-itertools) against its
+history since 2019 and picked every commit that broke one of the fast tests:
+eight, plus one more from its list of bug fixes. Some had gone unnoticed for
+hundreds of commits.
+
+- whenbroke named the commit that broke the test in **9 of 9**. A separate script
+  without whenbroke confirmed that the test fails there and passes just before.
+- By our own reading, the reported line explains the bug in 7 of 9. The
+  confidence was "medium" every time.
+- In 25 other bugs the code had never worked. whenbroke blamed no commit and
+  said how far back the failure goes.
+- The first attempt was worse: it missed one regression and called three failing
+  tests passing, because they used subtests. Both are fixed and tested.
+
+For example, it traced [`last()` failing when `__reversed__` is
+`None`](https://github.com/more-itertools/more-itertools/commit/cca3294) back
+through 313 commits and a merge to
+[one changed condition](https://github.com/more-itertools/more-itertools/commit/eb8e6a0e).
+This is one project, so expect different numbers on yours.
+[This script](benchmarks/more_itertools.py) repeats the nine cases.
+
+**On made-up projects** with a known answer:
 
 | | Right commit | Exact line of the bug |
 |---|---|---|
@@ -84,8 +106,8 @@ In the first set, the three misses name the first line where the effect shows.
 So trust the commit, and read the line as a strong hint when a commit changes
 many things. Reports then say "medium" and list the other edited lines. The set
 also has four cases without a culprit, such as flaky tests; none got a commit
-blamed. Finding an answer took about 14 seconds in these tiny projects, nearly
-all of it spent starting pytest.
+blamed. Finding an answer took about 14 seconds in these tiny projects and
+20 to 80 seconds in more-itertools, nearly all of it spent starting pytest.
 
 ## Limits
 
@@ -100,7 +122,7 @@ all of it spent starting pytest.
 - **Commits are tested in a clean checkout**, without git-ignored files or
   submodules.
 - **Flaky tests** can still slip through; no fixed number of reruns catches all.
-- A merge is reported as a whole. Tests that hang cannot be searched. Import-time
+- Tests that hang cannot be searched. Import-time
   code, other threads, subprocesses and the inside of C extension objects, such
   as pandas data, are not recorded.
 

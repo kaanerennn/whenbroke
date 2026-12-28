@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 SCHEMA = 1
+UNCOMMITTED = "uncommitted"  # the sha of the user's working copy in a report
 
 
 @dataclass
@@ -99,13 +100,19 @@ class Divergence:
 
 @dataclass
 class Comparison:
-    """aligned: (good_index, bad_index) pairs; either side None when unmatched."""
+    """aligned: (good_index, bad_index) pairs; either side None when unmatched.
+
+    edited: when the line of `first` is itself unchanged, the edited statements
+    that ran or were used, as [good place, bad place]. A place is [file, line]
+    or None if the statement does not exist on that side.
+    """
 
     first: Divergence | None
     others: list[Divergence] = field(default_factory=list)  # later ones, capped
     aligned: list[tuple[int | None, int | None]] = field(default_factory=list)
     confidence: str = "low"  # "high" | "medium" | "low"
     reasons: list[str] = field(default_factory=list)  # caveats: doubts and what was ignored
+    edited: list[list[list | None]] = field(default_factory=list)
 
 
 @dataclass
@@ -114,6 +121,10 @@ class Commit:
     subject: str
     author: str  # name only, never an email
     date: str  # ISO 8601
+
+    @property
+    def short(self) -> str:
+        return self.sha if self.sha == UNCOMMITTED else self.sha[:8]
 
 
 @dataclass

@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
-from .model import Commit, Report, Trace
+from .model import UNCOMMITTED, Commit, Report, Trace
 
 MAX_LENGTH = 20_000  # GitHub rejects comments over 65,536 characters
 VALUE_LIMIT = 160
@@ -91,14 +91,34 @@ def _event_place(trace: Trace | None, index: int | None) -> str | None:
     return place(trace.events[index].file, trace.events[index].line)
 
 
+def edited_lines(report: Report, limit: int = 3) -> tuple[str, list[tuple[str, str]]]:
+    """A title and (place, source) for the edits that may explain a difference
+    on an unchanged line. The list is empty if that is not the situation."""
+    if report.status != "found" or not report.comparison:
+        return "", []
+    edits, rows = report.comparison.edited, []
+    for good, bad in edits[:limit]:
+        trace, (file, line) = (report.bad_trace, bad) if bad else (report.good_trace, good)
+        rows.append((place(file, line) + ("" if bad else " (removed)"), source_line(trace, file, line) or ""))
+    title = "That line did not change. " + (
+        "This edited line ran or was used" if len(edits) == 1 else "These edited lines ran or were used")
+    if len(edits) > limit:
+        title += f" (first {limit} of {len(edits)})"
+    return title, rows
+
+
 def answer(report: Report, limit: int = VALUE_LIMIT) -> Answer:
-    sha = report.bad.sha[:8] if report.bad else None
+    sha = report.bad.short if report.bad else None
     since = [("text", "Since "), ("code", sha), ("text", ", ")] if sha else []
+    fails = [("text", "The test first fails at "), ("code", sha or "an unknown commit")]
+    if sha == UNCOMMITTED:
+        since = [("text", "With your uncommitted changes, ")]
+        fails = [("text", "The test first fails with your uncommitted changes")]
     first = report.comparison.first if report.comparison else None
 
     if report.status == "found" and first is None:
         return Answer(
-            [("text", "The test first fails at "), ("code", sha or "an unknown commit"), ("text", ".")],
+            fails + [("text", ".")],
             "No details about the first observed difference are available.",
         )
     if report.status == "found":
@@ -160,8 +180,7 @@ def answer(report: Report, limit: int = VALUE_LIMIT) -> Answer:
         )
     if report.status == "no_divergence":
         return Answer(
-            [("text", "The test first fails at "), ("code", sha or "an unknown commit"),
-             ("text", ", but the recorded runs show no difference.")],
+            fails + [("text", ", but the recorded runs show no difference.")],
             "The cause may be outside the recorded project code: a dependency, a data file, "
             "the environment, or a value that was not recorded.",
             next_steps=["Read the diff of the commit, including files that are not Python."],
@@ -184,7 +203,7 @@ def answer(report: Report, limit: int = VALUE_LIMIT) -> Answer:
         return Answer(
             [("text", "The test passes at the checked commit, so there is nothing to explain.")],
             "If it fails elsewhere, the difference is probably in the environment.",
-            next_steps=["Check that the failing changes are committed; only commits are tested."],
+            next_steps=["Run the test with pytest here and check that it still fails."],
         )
     return Answer(
         [("text", "No answer could be found.")],
@@ -231,7 +250,7 @@ def _segments(parts: list[tuple[str, str]]) -> str:
 
 
 def _commit(commit: Commit | None) -> str:
-    return f"{code(commit.sha[:8])} {plain(commit.subject, 100)}" if commit else "unknown"
+    return f"{code(commit.short)} {plain(commit.subject, 100)}" if commit else "unknown"
 
 
 def _bullets(items: list[str]) -> list[str]:
@@ -269,6 +288,9 @@ def render(report: Report) -> str:
             out.append(f"| {code(result.label)} | {good} | {bad} |")
         out.append("")
 
+    title, edits = edited_lines(report)
+    if edits:
+        out += [f"{title}:", ""] + [f"- {code(at)} {code(text, 120) if text else ''}".rstrip() for at, text in edits] + [""]
     if first:
         out += ["This is the first observed difference between the two runs. "
                 "It shows where they part, which is not always where the mistake is.", ""]

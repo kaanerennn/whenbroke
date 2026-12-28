@@ -22,14 +22,18 @@ Markdown pull request comment.
 | recorder.py, plugin.py | recorder | `python -m pytest -p whenbroke.plugin --whenbroke-record NODEID --whenbroke-out FILE --whenbroke-root DIR [--whenbroke-max-events N] NODEID` writes a Trace |
 | compare.py | compare | `compare(good, bad, control=None) -> Comparison`; control is a second good recording |
 | report_html.py, report_md.py, action.yml, comment.py | report | `render(report: Report) -> str` in both report modules |
-| gitops.py, isolation.py, runner.py, search.py, cli.py | lead | `whenbroke NODEID [--good REV] [--bad REV] [--html FILE] [--md FILE] [--json FILE]` |
+| gitops.py, isolation.py, runner.py, search.py, lastfailed.py, cli.py | lead | `whenbroke [NODEID] [--good REV] [--bad REV] [--html FILE] [--md FILE] [--json FILE]` |
 | tests/corpus, tests/test_e2e.py, benchmarks/ | quality | real miniature git histories with known answers |
 
 Each owner also writes `tests/test_<module>.py`.
 
 ## Flow
-1. Confirm the test fails at --bad (default HEAD), running it twice. Mixed
-   results mean "flaky".
+1. Without --bad, a checkout with changes is searched as one more commit on top
+   of HEAD. Its index and objects live in a temporary directory that git reads
+   through GIT_OBJECT_DIRECTORY, so nothing is written to the user's repository.
+   If the test passes there, HEAD is checked instead. The Action uses --bad HEAD,
+   because CI jobs leave files behind.
+   Confirm the test fails, running it twice. Mixed results mean "flaky".
 2. Find a passing ancestor: --good, or step back 1, 2, 4, 8... commits.
 3. Bisect in a temporary worktree. The test file from --bad is overlaid on each
    older commit, so a test newer than the bug still works. Untestable commits

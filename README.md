@@ -28,21 +28,27 @@ source, local variables and call stack at every step.
 ## Quick start
 
 You need Python 3.12 or newer and git. Install whenbroke into the environment
-your tests run in, from a clone of this repository:
+your tests run in:
 
 ```
-pip install .
+pip install git+https://github.com/kaanerennn/whenbroke
 ```
 
-Then, in your project, name one failing test. The failure must be committed.
+Then run it in your project after a failed pytest run. It looks at the first
+test that failed, or at the one you name:
 
 ```
+whenbroke
 whenbroke tests/test_cart.py::test_total
 whenbroke tests/test_cart.py::test_total --good v1.4 --html report.html
 ```
 
-Extra pytest options go after `--`. Your checkout is not touched: every commit
-is tested in a temporary git worktree.
+**Nothing has to be committed.** Uncommitted changes are searched first, as if
+they were the newest commit. So you can write a new test for an old bug and ask
+right away which commit introduced it. Use `--bad HEAD` to leave them out.
+
+Extra pytest options go after `--`. Your checkout and your git repository are
+not changed: every version is tested in a temporary git worktree.
 
 > Old commits are executed on your machine. Only run whenbroke on code you trust.
 
@@ -103,6 +109,7 @@ This is one project, so expect different numbers on yours.
 | 13 commits built to be hard: the bug is mixed with harmless edits | 12 | 7 |
 
 In the first set, the three misses name the first line where the effect shows.
+Two of those reports also list the exact line, as an edited line that ran.
 So trust the commit, and read the line as a strong hint when a commit changes
 many things. Reports then say "medium" and list the other edited lines. The set
 also has four cases without a culprit, such as flaky tests; none got a commit
@@ -120,7 +127,7 @@ blamed. Finding an answer took about 14 seconds in these tiny projects and
 - **Dependencies are not reinstalled per commit.** Everything runs in your
   current environment. Install your project in editable mode.
 - **Commits are tested in a clean checkout**, without git-ignored files or
-  submodules.
+  submodules. Untracked files over 5 MB are left out too.
 - **Flaky tests** can still slip through; no fixed number of reruns catches all.
 - Tests that hang cannot be searched. Import-time
   code, other threads, subprocesses and the inside of C extension objects, such

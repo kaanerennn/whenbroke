@@ -130,7 +130,7 @@ runs:
         for number, name in enumerate(chosen, 1):
             slug = re.sub(r"[^A-Za-z0-9]+", "-", name.split("::", 1)[1]).strip("-")[:60]
             base = out / f"{number}-{slug or 'test'}"
-            command = [sys.executable, "-m", "whenbroke.cli", f"--timeout={env['WB_TIMEOUT']}",
+            command = [sys.executable, "-m", "whenbroke.cli", "--bad=HEAD", f"--timeout={env['WB_TIMEOUT']}",
                        f"--html={base}.html", f"--md={base}.md"]
             if env["WB_GOOD"].strip():
                 command.append(f"--good={env['WB_GOOD'].strip()}")

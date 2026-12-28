@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Collection
 from pathlib import Path, PurePosixPath
 
 from .gitops import Repo, Worktree
@@ -37,22 +38,49 @@ def split_nodeid(repo: Repo, nodeid: str, cwd: Path) -> tuple[str, str]:
     return f"{rel}::{rest}", rel
 
 
-def investigate(nodeid: str, *, path: Path, good: str | None = None, bad: str = "HEAD",
+def investigate(nodeid: str, *, path: Path, good: str | None = None, bad: str | None = None,
                 timeout: float = 300, max_events: int | None = None,
-                pytest_args: list[str] | None = None,
+                pytest_args: list[str] | None = None, ignore: Collection[Path] = (),
                 say: Callable[[str], None] = lambda text: None) -> Report:
+    """Without `bad`, start from the working copy: HEAD plus uncommitted changes,
+    except the untracked files in `ignore`."""
     repo, path = Repo(path), path.resolve()
     nodeid, test_file = split_nodeid(repo, nodeid, path)
+    options = dict(path=path, good=good, timeout=timeout, max_events=max_events,
+                   pytest_args=pytest_args, say=say)
+    if bad is not None or not repo.is_dirty(untracked=True):
+        return _investigate(repo, nodeid, test_file, bad=bad or "HEAD", **options)
+
+    with tempfile.TemporaryDirectory(prefix="whenbroke-git-", ignore_cleanup_errors=True) as tmp:
+        left_out = repo.take_snapshot(Path(tmp), ignore)
+        say("Including your uncommitted changes")
+        report = _investigate(repo, nodeid, test_file, bad=repo.snapshot, **options)
+        if left_out and report.status != "not_failing":
+            report.notes.append(f"{len(left_out)} untracked file(s) were left out, such as {left_out[0]}.")
+    if report.status == "not_failing":
+        repo = Repo(path)
+        if repo.file_at(repo.resolve("HEAD"), test_file) is not None:
+            say("The test passes with your uncommitted changes, checking the last commit")
+            report = _investigate(repo, nodeid, test_file, bad="HEAD", **options)
+            report.notes.append("The test passes with your uncommitted changes, so the last commit "
+                                "was checked without them.")
+    return report
+
+
+def _investigate(repo: Repo, nodeid: str, test_file: str, *, path: Path, good: str | None, bad: str,
+                 timeout: float, max_events: int | None, pytest_args: list[str] | None,
+                 say: Callable[[str], None]) -> Report:
     bad_sha = repo.resolve(bad)
     source = repo.file_at(bad_sha, test_file)
     if source is None:
-        raise UsageError(f"{test_file} does not exist at {bad}. Is it committed?")
+        where = "in your checkout, or git ignores it" if bad_sha == repo.snapshot else f"at {bad}"
+        raise UsageError(f"{test_file} does not exist {where}")
     good_sha = repo.resolve(good) if good else None
     if good_sha and (good_sha == bad_sha or not repo.is_ancestor(good_sha, bad_sha)):
         raise UsageError(f"{good} is not an ancestor of {bad}")
 
     report = Report("incomplete", nodeid)
-    if repo.is_dirty():
+    if repo.snapshot is None and repo.is_dirty():
         report.notes.append("Uncommitted changes were ignored; only commits are tested.")
     with Worktree(repo, bad_sha) as tree:
         runner = Runner(repo, tree, nodeid, test_file, source, subdir=path.relative_to(repo.root),
@@ -105,7 +133,7 @@ class _Search:
             self.results[sha] = result
             self.report.tested += 1
             self.report.skipped += result == "untestable"
-            self.say(f"  {sha[:8]}  {'fails differently' if result == 'different' else result}")
+            self.say(f"  {self.repo.commit(sha).short}  {'fails differently' if result == 'different' else result}")
         return self.results[sha]
 
     def run(self, good_sha: str | None) -> None:
@@ -212,7 +240,7 @@ class _Search:
                 old = middle
         first = self.repo.commit(self.history[hi])
         self.report.notes.append(
-            f"This failure goes back to {first.sha[:8]} ({first.subject}). Before that the test could not "
+            f"This failure goes back to {first.short} ({first.subject}). Before that the test could not "
             "run or failed in another way, so it may never have passed.")
         return None
 
@@ -246,7 +274,7 @@ class _Search:
         if self.runner.run(before, overlay=False).outcome == "passed":
             commit = self.repo.commit(changes[0])
             self.report.notes.append(
-                f"The test file was changed in {commit.sha[:8]} ({commit.subject}). The version of "
+                f"The test file was changed in {commit.short} ({commit.subject}). The version of "
                 "the test before that change passed, so the new expectations may be the difference.")
 
     def bisect(self, hi: int, lo: int) -> tuple[int, int]:

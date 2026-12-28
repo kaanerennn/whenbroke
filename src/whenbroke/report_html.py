@@ -9,7 +9,7 @@ import re
 from html import escape
 
 from .model import Commit, Report, Trace
-from .report_md import Answer, answer, clean, clip, place
+from .report_md import Answer, answer, clean, clip, edited_lines, place
 
 DIFF_LINES = 3000
 DIFF_CHARS = 400_000
@@ -67,7 +67,7 @@ def _changed_lines(diff: str) -> tuple[dict[str, list[int]], dict[str, list[int]
 
 def _side(trace: Trace | None, commit: Commit | None, changed: dict[str, list[int]],
           cause: tuple[str | None, int | None], strings: _Strings) -> dict:
-    side: dict = {"sha": commit.sha[:8] if commit else "", "events": [], "files": {},
+    side: dict = {"sha": commit.short if commit else "", "events": [], "files": {},
                   "outcome": trace.outcome if trace else "", "cause": None}
     if trace is None:
         return side
@@ -223,6 +223,11 @@ def _items(items: list[str], tag: str = "ul") -> str:
 def _facts(report: Report) -> str:
     out = [_commit("First failing commit", report.bad), _commit("Last passing commit", report.good)]
     comparison = report.comparison
+    title, edits = edited_lines(report)
+    if edits:
+        rows = "".join(f"<li><code>{_t(clip(at, 200))}</code> <code>{_t(clip(code, 160))}</code></li>"
+                       for at, code in edits)
+        out.append(f'<div><dt>Edited lines</dt><dd><span class="muted">{_t(title)}:</span><ul>{rows}</ul></dd></div>')
     if comparison and report.status == "found":
         level = comparison.confidence
         bars = {"high": 3, "medium": 2, "low": 1}.get(level, 0)
@@ -307,7 +312,7 @@ def _notes(report: Report) -> str:
 
 
 def _pane(side: str, title: str, commit: Commit | None) -> str:
-    sha = f" <code>{_t(commit.sha[:8])}</code>" if commit else ""
+    sha = f" <code>{_t(commit.short)}</code>" if commit else ""
     return f"""<section class="pane {side}" aria-label="{title} run">
 <header><h3><span class="tag {side}">{title}</span>{sha}</h3><p id="{side}-at" class="at"></p></header>
 <div id="{side}-code" class="code" tabindex="0" role="region" aria-label="Source, {title.lower()} run"><div class="rows"></div></div>

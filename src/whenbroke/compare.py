@@ -1930,6 +1930,7 @@ class _Compare:
 
     def result(self) -> Comparison:
         out = Comparison(first=None, aligned=self._aligned())
+        self.suspects: list = []
         level = 0  # 0 high, 1 medium, 2 low
 
         def because(at_least: int, text: str) -> None:
@@ -1989,6 +1990,7 @@ class _Compare:
             because(1, f"Expected a passing and a failing run, got {good.outcome!r} and {bad.outcome!r}.")
         self._alignment_quality(first, because)
         out.confidence = ("high", "medium", "low")[level]
+        out.edited = self.suspects
         return out
 
     def _prefer(self, at: int) -> tuple[int, int | None]:
@@ -2054,6 +2056,8 @@ class _Compare:
             else:
                 because(1, "The line itself did not change; the cause may be data or code that was not recorded.")
         if active:
+            if blamed is None:
+                self.suspects = [[e.good and list(e.good), e.bad and list(e.bad)] for e in active]
             because(1, f"Other edited lines also ran or were used: {_listed([e.label() for e in active])}.")
         if edits.unreadable:
             because(1, f"Some changed files could not be parsed: {_listed(edits.unreadable)}.")
